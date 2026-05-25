@@ -370,3 +370,77 @@ mars_lrdd_estimator <- function(
     ci_upper = hat_theta + ci_width
   )
 }
+
+#' MARS theta estimator (Proposition 2)
+#' @param Y Vector of observed outcome
+#' @param M Vector regressor observed only when Ai=1
+#' @param A Vector of of indicators {0,1}
+#' @param C Matrix of fully observed controls 
+
+# TOASK: Are these given to us? Or do we need to solve for them? 
+# ANSWER: yes, I believe m1 and m2 are given by the LLM)
+#' @param m1_hat Vector of E[M*|X-squiggly]
+#' @param m2_hat Vector of E[(M*)^2|X-squiggly]
+#' @param pi_hat Vector of propensity scores pi(X)
+#' @param phi The influence function
+# Version 2? [no U parameter anywhere]
+estimate_theta <- function(Y, M, A, C, m1_hat, m2_hat, pi_hat, phi) { # number of folds 
+  n <- length(Y)
+  d <- ncol(C)
+
+  b_hat <- rep(0, d + 1) # vector of size d+1
+  Q_hat <- matrix(0, d + 1, d + 1) # matrix of size (d+1) x (d+1) [1 for M, d for C]
+
+  # looping over observations
+  for (i in 1:n) {
+    Ci <- C[i, ]
+    Yi <- Y[i]
+    Mi <- M[i]
+    Ai <- A[i]
+    m1i <- m1_hat[i]
+    m2i <- m2_hat[i]
+    pii <- pi_hat[i]
+
+   # B-HAT
+    # baseline
+    b_base <- c(m1i * Yi, Ci * Yi) # [m1(X-hati)Yi, CiYi]
+    # observed correction
+    b_obs  <- c(Mi * Yi, Ci * Yi) # [MiYi, CiYi]
+    b_hat <- b_hat +
+      (b_base + (Ai / pii) * (b_obs - b_base))
+
+    # Q-HAT
+    # baseline block
+    Q_base <- rbind( # rbind: "row bind", which essentially stacks rows on top of each other
+      c(m2i, m1i * Ci),
+      c(m1i * Ci, tcrossprod(Ci))
+    )
+    # observed block
+    Q_obs <- rbind(
+      c(Mi^2, Mi * Ci),
+      c(Mi * Ci, tcrossprod(Ci))
+    )
+    Q_hat <- Q_hat +
+      (Q_base + (Ai / pii) * (Q_obs - Q_base))
+  }
+
+  # average
+  b_hat <- b_hat / n
+  Q_hat <- Q_hat / n
+
+  # solve
+  theta_hat <- solve(Q_hat, b_hat)
+
+  # variance estimation
+  V_hat <- (t(phi) %*% phi) / n # V-hat = Var(phi-theta(W_i))
+  se <- sqrt(diag(V_hat) / n) # standard error of the estimator
+
+  return(list(
+    theta = theta_hat,
+    Q_hat = Q_hat,
+    b_hat = b_hat,
+    se = se,
+    V_hat = V_hat,
+    phi = phi
+  ))
+}
